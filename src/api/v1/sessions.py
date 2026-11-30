@@ -26,6 +26,17 @@ router = APIRouter(tags=["rehabilitation sessions"])
 stream_router = APIRouter(tags=["rehabilitation streaming"])
 
 
+def _process_frame_with_session(factory, session_id, frame):
+    """Process one frame using a database session owned by this worker thread."""
+    frame_session = factory()
+    try:
+        return session_service.session_manager.add_frame(
+            session_id, frame, database_session=frame_session
+        )
+    finally:
+        frame_session.close()
+
+
 @router.post(
     "/sessions",
     response_model=SessionStarted,
@@ -222,14 +233,12 @@ async def stream_pose_frames(websocket: WebSocket, session_id: str):
 
             try:
                 frame = PoseFrameCreate.model_validate(message.get("frame", {}))
-                frame_session = factory()
-                try:
-                    analysis = await run_in_threadpool(
-                        session_service.session_manager.add_frame,
-                        session_id, frame, frame_session,
-                    )
-                finally:
-                    frame_session.close()
+                analysis = await run_in_threadpool(
+                    _process_frame_with_session,
+                    factory,
+                    session_id,
+                    frame,
+                )
             except ValidationError as exc:
                 await websocket.send_json({
                     "type": "error",
