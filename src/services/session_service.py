@@ -296,18 +296,29 @@ class SessionManager:
                     session_status=db.SESSION_STATUS_COMPLETE,
                 )
             else:
-                session_db_id = session_repository.save_session_summary(
-                    database_session,
-                    patient_id=state.patient_id,
-                    exercise_name=state.config.display_name,
-                    stats=summary,
-                    prescription_id=state.prescription["recommendation_id"],
-                    session_status=db.SESSION_STATUS_COMPLETE,
-                )
-                live_session_repository.finish_live_session(
-                    database_session, session_id, "COMPLETED",
-                    frames_received=state.frame_count,
-                )
+                try:
+                    session_db_id = session_repository.save_session_summary(
+                        database_session,
+                        patient_id=state.patient_id,
+                        exercise_name=state.config.display_name,
+                        stats=summary,
+                        prescription_id=state.prescription["recommendation_id"],
+                        session_status=db.SESSION_STATUS_COMPLETE,
+                        commit=False,
+                    )
+                    live_session_updated = live_session_repository.finish_live_session(
+                        database_session, session_id, "COMPLETED",
+                        frames_received=state.frame_count,
+                        commit=False,
+                    )
+                    if not live_session_updated:
+                        raise SessionConflictError(
+                            "The live session is no longer active."
+                        )
+                    database_session.commit()
+                except Exception:
+                    database_session.rollback()
+                    raise
             with self._lock:
                 if self._sessions.get(session_id) is state:
                     del self._sessions[session_id]
