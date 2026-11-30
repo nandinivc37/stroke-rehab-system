@@ -1,10 +1,58 @@
 """WebSocket authentication and lifecycle tests for pose streaming."""
 
+import asyncio
+import threading
+
 import pytest
 from fastapi import WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
 
+from src.api.v1 import sessions as sessions_api
 from src.services import auth_service
 
+
+
+def test_frame_database_session_stays_in_worker_thread(monkeypatch):
+    main_thread = threading.get_ident()
+    thread_ids = {}
+
+    class FakeSession:
+        def __init__(self):
+            thread_ids["created"] = threading.get_ident()
+
+        def close(self):
+            thread_ids["closed"] = threading.get_ident()
+
+    def factory():
+        return FakeSession()
+
+    def fake_add_frame(session_id, frame, database_session=None):
+        thread_ids["used"] = threading.get_ident()
+        assert session_id == "test-session"
+        assert frame == "test-frame"
+        assert isinstance(database_session, FakeSession)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(
+        sessions_api.session_service.session_manager,
+        "add_frame",
+        fake_add_frame,
+    )
+
+    async def run():
+        return await run_in_threadpool(
+            sessions_api._process_frame_with_session,
+            factory,
+            "test-session",
+            "test-frame",
+        )
+
+    result = asyncio.run(run())
+
+    assert result == {"status": "ok"}
+    assert thread_ids["created"] != main_thread
+    assert thread_ids["created"] == thread_ids["used"]
+    assert thread_ids["used"] == thread_ids["closed"]
 
 def _token(api_client, username="stream-therapist", patient_id=None):
     from src.database.repositories import assignment_repository
