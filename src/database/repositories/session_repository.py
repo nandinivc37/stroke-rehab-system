@@ -28,8 +28,9 @@ def _frame_values(frame):
 def save_session_summary(
     session: Session, *, patient_id: int, exercise_name: str, stats: dict,
     prescription_id: int | None = None, session_status: str | None = None,
+    commit: bool = True,
 ):
-    """Persist a session summary and all frame diagnostics in one transaction."""
+    """Persist a session summary, optionally leaving commit to the caller."""
     status = (
         session_status or stats.get("session_status")
         or db.SESSION_STATUS_COMPLETE
@@ -82,6 +83,7 @@ def save_session_summary(
             frame_index=index,
             **_frame_values(frame),
         ))
-    session.commit()
-    session.refresh(row)
+    if commit:
+        session.commit()
+        session.refresh(row)
     return row.session_id
