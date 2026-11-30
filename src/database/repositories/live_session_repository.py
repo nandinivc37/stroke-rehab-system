@@ -37,7 +37,8 @@ def get_live_session(session: Session, session_id: str):
 
 
 def finish_live_session(
-    session: Session, session_id: str, status: str, frames_received: int | None = None
+    session: Session, session_id: str, status: str, frames_received: int | None = None,
+    *, commit: bool = True,
 ):
     if status not in {"COMPLETED", "CANCELLED", "INTERRUPTED"}:
         raise ValueError("Invalid live-session terminal status.")
@@ -49,7 +50,8 @@ def finish_live_session(
         .where(LiveSession.session_id == session_id, LiveSession.status == "ACTIVE")
         .values(**values)
     )
-    session.commit()
+    if commit:
+        session.commit()
     return result.rowcount == 1
 
 
