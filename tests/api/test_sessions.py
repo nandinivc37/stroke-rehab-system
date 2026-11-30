@@ -1,5 +1,7 @@
 """Tests for landmark-based rehabilitation session API."""
 
+import pytest
+
 from src.database import db
 from src.exercises.catalogue import get_exercise_config
 
@@ -206,6 +208,63 @@ def test_completed_live_session_has_durable_terminal_status(api_client):
     finally:
         session.close()
 
+
+
+def test_session_completion_rolls_back_when_live_update_fails(api_client, monkeypatch):
+    from src.database.models import RehabSession
+    from src.database.repositories import live_session_repository
+    from src.services import session_service
+
+    patient_id = create_patient_with_approved_prescription(api_client)
+    started = api_client.post(
+        "/api/v1/sessions", json={"patient_id": patient_id}
+    )
+    assert started.status_code == 201
+    session_id = started.json()["session_id"]
+
+    frame = api_client.post(
+        f"/api/v1/sessions/{session_id}/frames",
+        json={"timestamp_s": 0.0, "pose_landmarks": None},
+    )
+    assert frame.status_code == 200
+
+    original_finish = live_session_repository.finish_live_session
+
+    def fail_live_update(*args, **kwargs):
+        assert kwargs.get("commit") is False
+        raise RuntimeError("simulated live-session update failure")
+
+    monkeypatch.setattr(
+        live_session_repository, "finish_live_session", fail_live_update
+    )
+
+    factory = api_client.app.state.database_session_factory
+    database_session = factory()
+    try:
+        with pytest.raises(RuntimeError, match="simulated live-session update failure"):
+            session_service.session_manager.complete(session_id, database_session)
+    finally:
+        database_session.close()
+
+    monkeypatch.setattr(
+        live_session_repository, "finish_live_session", original_finish
+    )
+
+    verification_session = factory()
+    try:
+        live = live_session_repository.get_live_session(
+            verification_session, session_id
+        )
+        assert live.status == "ACTIVE"
+        assert verification_session.query(RehabSession).filter_by(
+            patient_id=patient_id
+        ).count() == 0
+    finally:
+        verification_session.close()
+
+    assert session_service.session_manager.has_session(session_id)
+    cancelled = api_client.delete(f"/api/v1/sessions/{session_id}")
+    assert cancelled.status_code == 200
 
 
 def test_api_session_start_uses_configured_orm_database(api_client, monkeypatch):
