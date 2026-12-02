@@ -28,9 +28,12 @@ TABLE_ORDER = (
     "session_frames",
     "adaptation_decisions",
     "api_users",
+    # Durable authorization grants must migrate with patients and accounts.
+    "patient_therapist_assignments",
 )
 
-REQUIRED_TABLES = set(TABLE_ORDER) - {"api_users"}
+OPTIONAL_TABLES = {"api_users", "patient_therapist_assignments"}
+REQUIRED_TABLES = set(TABLE_ORDER) - OPTIONAL_TABLES
 
 
 class DataMigrationError(RuntimeError):
