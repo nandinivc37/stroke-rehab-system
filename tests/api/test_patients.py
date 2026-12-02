@@ -1,8 +1,10 @@
 """Tests for patient and affected-area API endpoints."""
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from src.api.dependencies import get_current_user
+from src.database.models import Patient
 from src.database.repositories import assignment_repository
 
 
@@ -108,12 +110,15 @@ def test_patient_and_initial_assignment_roll_back_together(api_client, monkeypat
     )
 
     assert response.status_code == 409
-    listed = api_client.get("/api/v1/patients")
-    assert listed.status_code == 200
-    assert all(
-        patient["name"] != "Must Roll Back Patient"
-        for patient in listed.json()
-    )
+    factory = api_client.app.state.database_session_factory
+    session = factory()
+    try:
+        persisted = session.scalars(
+            select(Patient).where(Patient.name == "Must Roll Back Patient")
+        ).first()
+        assert persisted is None
+    finally:
+        session.close()
 
 
 def test_admin_assignment_to_missing_patient_returns_404(api_client):
