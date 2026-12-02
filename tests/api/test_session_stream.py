@@ -176,3 +176,51 @@ def test_stream_returns_analysis_and_enforces_rate_limit(api_client, monkeypatch
 
     cancelled = api_client.delete(f"/api/v1/sessions/{session_id}")
     assert cancelled.status_code == 200
+
+def test_stream_rejects_unassigned_therapist_for_session(api_client):
+    patient = api_client.post(
+        "/api/v1/patients", json={"name": "WebSocket Access Isolation Patient"}
+    ).json()
+    patient_id = patient["patient_id"]
+    api_client.post(
+        f"/api/v1/patients/{patient_id}/affected-areas",
+        json={"side": "LEFT", "body_region": "Upper Limb", "joint": "Shoulder"},
+    )
+    assessment = api_client.post(
+        f"/api/v1/patients/{patient_id}/assessments",
+        json={"diagnosis": "Stroke", "impairment": "Reduced ROM", "baseline_rom": 80},
+    ).json()
+    recommendation = api_client.post(
+        f"/api/v1/patients/{patient_id}/recommendations/generate",
+        json={"assessment_id": assessment["assessment_id"]},
+    ).json()
+    from src.exercises.catalogue import get_exercise_config
+    config = get_exercise_config(recommendation["exercise_id"])
+    approved = api_client.post(
+        f"/api/v1/recommendations/{recommendation['recommendation_id']}/approve",
+        json={
+            "reviewer": "Stream Isolation Test",
+            "exercise_id": config.exercise_id,
+            "parameters": config.default_parameters(),
+        },
+    )
+    assert approved.status_code == 200
+
+    started = api_client.post(
+        "/api/v1/sessions", json={"patient_id": patient_id}
+    )
+    assert started.status_code == 201
+    session_id = started.json()["session_id"]
+    token = _token(api_client, "unassigned-stream-therapist")
+
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with api_client.websocket_connect(
+            f"/api/v1/sessions/{session_id}/stream"
+        ) as ws:
+            ws.send_json({"type": "authenticate", "access_token": token})
+            ws.receive_json()
+    assert closed.value.code == 4404
+
+    cancelled = api_client.delete(f"/api/v1/sessions/{session_id}")
+    assert cancelled.status_code == 200
+
