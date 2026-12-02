@@ -321,6 +321,21 @@ def review_proposal(proposal_id, approve, reviewer, note="", database_session=No
     new_status = STATUS_APPROVED if approve else STATUS_REJECTED
     conn = db.get_connection()
     try:
+        # Keep the legacy SQLite desktop path behaviorally aligned with
+        # the SQLAlchemy API path: retire the exact prescription this proposal
+        # replaces and approve the proposal in one transaction.
+        if approve:
+            retired = conn.execute("""
+                UPDATE exercise_recommendations
+                SET status = ?
+                WHERE recommendation_id = ? AND patient_id = ?
+                  AND status = ?
+            """, (STATUS_SUPERSEDED, based_on, patient_id, STATUS_APPROVED))
+            if retired.rowcount != 1:
+                raise AdaptationError(
+                    "The active prescription changed during review."
+                )
+
         cursor = conn.execute("""
             UPDATE exercise_recommendations SET status = ?,
                 approved_at = CASE WHEN ? = 'APPROVED' THEN CURRENT_TIMESTAMP ELSE approved_at END,
