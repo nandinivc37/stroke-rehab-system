@@ -176,6 +176,24 @@ def review_proposal(session: Session, proposal_id: int, *, status: str, reviewer
             raise RuntimeError(
                 "The prescription this proposal was based on is no longer active."
             )
+
+        # Retire the exact prescription this proposal replaces in the same
+        # transaction. Besides preventing two APPROVED prescriptions from
+        # coexisting, this makes a concurrent reviewer re-check fail after
+        # waiting on the row lock: the old row no longer matches status=APPROVED.
+        retired = session.execute(
+            update(ExerciseRecommendation)
+            .where(
+                ExerciseRecommendation.recommendation_id == active_id,
+                ExerciseRecommendation.patient_id == proposal["patient_id"],
+                ExerciseRecommendation.status == "APPROVED",
+            )
+            .values(status="SUPERSEDED")
+        )
+        if retired.rowcount != 1:
+            session.rollback()
+            raise RuntimeError("The active prescription changed during review.")
+
     values = {"status": status, "reviewed_by": reviewer.strip(), "review_note": note}
     if status == "APPROVED":
         values["approved_at"] = datetime.now()
