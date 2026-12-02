@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from src.database.models import ClinicalAssessment, ExerciseRecommendation
+from src.database.models import ClinicalAssessment, ExerciseRecommendation, Patient
 
 
 def create_assessment(session: Session, *, patient_id: int, payload):
@@ -127,6 +127,39 @@ def review_recommendation(
             values["reason"] = reason
         if difficulty is not None:
             values["difficulty"] = difficulty
+    if status == "APPROVED":
+        # Serialize prescription replacement per patient. Locking the patient
+        # row also covers the first approval, where no prior APPROVED row exists
+        # yet and therefore there would be no prescription row to lock.
+        target = session.scalars(
+            select(ExerciseRecommendation)
+            .where(ExerciseRecommendation.recommendation_id == recommendation_id)
+            .with_for_update()
+        ).first()
+        if target is None or target.status != "PENDING":
+            session.rollback()
+            raise RuntimeError("Only pending recommendations can be reviewed.")
+
+        patient = session.scalars(
+            select(Patient)
+            .where(Patient.patient_id == target.patient_id)
+            .with_for_update()
+        ).first()
+        if patient is None:
+            session.rollback()
+            raise RuntimeError("Recommendation patient was not found.")
+
+        # Preserve history, but ensure a patient has only one current approved
+        # prescription after this transaction commits.
+        session.execute(
+            update(ExerciseRecommendation)
+            .where(
+                ExerciseRecommendation.patient_id == target.patient_id,
+                ExerciseRecommendation.status == "APPROVED",
+            )
+            .values(status="SUPERSEDED")
+        )
+
     result = session.execute(
         update(ExerciseRecommendation)
         .where(
