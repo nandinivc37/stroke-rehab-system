@@ -49,10 +49,7 @@ def root():
 
 @app.on_event("startup")
 def initialize_database_services():
-    from src.services.auth_service import (
-        bootstrap_admin_from_environment,
-        ensure_auth_schema,
-    )
+    from src.services.auth_service import bootstrap_admin_from_environment
 
     # Initialize the legacy desktop schema only when SQLite is the selected
     # backend. PostgreSQL API deployments must not create a stray local DB.
@@ -68,7 +65,9 @@ def initialize_database_services():
     if engine.dialect.name == "sqlite":
         Base.metadata.create_all(engine)
 
-    ensure_auth_schema(engine)
+    # The SQLite development path creates ORM tables above. Production
+    # databases must be upgraded explicitly with Alembic; startup must not
+    # silently mutate a deployed schema.
     from src.database.repositories.live_session_repository import (
         mark_active_sessions_interrupted,
     )
