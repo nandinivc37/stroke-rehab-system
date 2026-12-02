@@ -1,5 +1,10 @@
 """Tests for patient and affected-area API endpoints."""
 
+from fastapi import HTTPException
+
+from src.api.dependencies import get_current_user
+from src.database.repositories import assignment_repository
+
 
 def test_create_and_get_patient(api_client):
     created = api_client.post(
@@ -86,3 +91,46 @@ def test_affected_areas_for_missing_patient_returns_404(api_client):
     response = api_client.get("/api/v1/patients/987654/affected-areas")
 
     assert response.status_code == 404
+
+
+
+def test_patient_and_initial_assignment_roll_back_together(api_client, monkeypatch):
+    def fail_assignment(*args, **kwargs):
+        raise HTTPException(status_code=409, detail="Synthetic assignment failure.")
+
+    monkeypatch.setattr(
+        assignment_repository, "assign_therapist", fail_assignment
+    )
+
+    response = api_client.post(
+        "/api/v1/patients",
+        json={"name": "Must Roll Back Patient"},
+    )
+
+    assert response.status_code == 409
+    listed = api_client.get("/api/v1/patients")
+    assert listed.status_code == 200
+    assert all(
+        patient["name"] != "Must Roll Back Patient"
+        for patient in listed.json()
+    )
+
+
+def test_admin_assignment_to_missing_patient_returns_404(api_client):
+    api_client.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": 2,
+        "username": "test-admin",
+        "role": "admin",
+        "is_active": True,
+    }
+    try:
+        response = api_client.put("/api/v1/patients/987654/therapists/1")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Patient was not found."
+    finally:
+        api_client.app.dependency_overrides[get_current_user] = lambda: {
+            "user_id": 1,
+            "username": "test-therapist",
+            "role": "therapist",
+            "is_active": True,
+        }
