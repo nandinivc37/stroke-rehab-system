@@ -110,3 +110,115 @@ def test_adaptation_approval_and_rejection_delegate_to_workflow(
 def test_adaptation_pending_and_history_require_existing_patient(api_client):
     assert api_client.get("/api/v1/patients/999999/adaptation/pending").status_code == 404
     assert api_client.get("/api/v1/patients/999999/adaptation/history").status_code == 404
+
+
+
+def test_approving_adaptation_supersedes_previous_prescription_atomically(api_client):
+    import json
+    from datetime import datetime
+
+    from src.database.models import (
+        AdaptationDecision,
+        ClinicalAssessment,
+        ExerciseRecommendation,
+        Patient,
+    )
+    from src.database.repositories import adaptation_repository
+
+    factory = api_client.app.state.database_session_factory
+    session = factory()
+    try:
+        patient = Patient(name="Adaptive approval transaction patient")
+        session.add(patient)
+        session.flush()
+
+        assessment = ClinicalAssessment(
+            patient_id=patient.patient_id,
+            diagnosis="Stroke",
+            impairment="Reduced ROM",
+            assessment_date=datetime.now(),
+        )
+        session.add(assessment)
+        session.flush()
+
+        previous = ExerciseRecommendation(
+            patient_id=patient.patient_id,
+            assessment_id=assessment.assessment_id,
+            exercise="Shoulder Flexion",
+            difficulty="Initial",
+            reason="Initial therapist-approved prescription",
+            status="APPROVED",
+            created_at=datetime.now(),
+            approved_at=datetime.now(),
+            exercise_id="shoulder_flexion",
+            affected_side="LEFT",
+            parameters_json=json.dumps({"target_reps": 8, "target_range": 70}),
+            source="ASSESSMENT",
+            reviewed_by="test-therapist",
+        )
+        session.add(previous)
+        session.flush()
+
+        decision = AdaptationDecision(
+            patient_id=patient.patient_id,
+            exercise_id="shoulder_flexion",
+            affected_side="LEFT",
+            session_id=None,
+            policy_version="test-policy",
+            decision="INCREASE",
+            rationale="Synthetic approval transaction test",
+            inputs_json="{}",
+            previous_parameters_json=json.dumps(
+                {"target_reps": 8, "target_range": 70}
+            ),
+            proposed_parameters_json=json.dumps(
+                {"target_reps": 10, "target_range": 70}
+            ),
+            previous_recommendation_id=previous.recommendation_id,
+            created_at=datetime.now(),
+        )
+        session.add(decision)
+        session.flush()
+
+        proposal = ExerciseRecommendation(
+            patient_id=patient.patient_id,
+            assessment_id=assessment.assessment_id,
+            exercise="Shoulder Flexion",
+            difficulty="Adaptive",
+            reason="Synthetic proposed progression",
+            status="PENDING",
+            created_at=datetime.now(),
+            exercise_id="shoulder_flexion",
+            affected_side="LEFT",
+            parameters_json=json.dumps(
+                {"target_reps": 10, "target_range": 70}
+            ),
+            source="ADAPTATION",
+            adaptation_decision_id=decision.decision_id,
+        )
+        session.add(proposal)
+        session.flush()
+        decision.proposed_recommendation_id = proposal.recommendation_id
+        session.commit()
+
+        proposal_id = proposal.recommendation_id
+        previous_id = previous.recommendation_id
+
+        result = adaptation_repository.review_proposal(
+            session,
+            proposal_id,
+            status="APPROVED",
+            reviewer="test-therapist",
+            note="Approve and retire prior prescription",
+        )
+        assert result == "APPROVED"
+
+        session.expire_all()
+        assert session.get(ExerciseRecommendation, previous_id).status == "SUPERSEDED"
+        assert session.get(ExerciseRecommendation, proposal_id).status == "APPROVED"
+        approved = session.query(ExerciseRecommendation).filter_by(
+            patient_id=patient.patient_id, status="APPROVED"
+        ).all()
+        assert [row.recommendation_id for row in approved] == [proposal_id]
+    finally:
+        session.close()
