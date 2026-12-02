@@ -30,7 +30,7 @@ def get_patient(patient_id: int, session: Session | None = None):
     return patient
 
 
-def create_patient(session: Session, payload):
+def create_patient(session: Session, payload, *, commit: bool = True):
     name = payload.name.strip()
     if not name:
         raise ValueError("Patient name cannot be blank.")
@@ -41,6 +41,7 @@ def create_patient(session: Session, payload):
         gender=payload.gender,
         therapist=payload.therapist,
         notes=payload.notes,
+        commit=commit,
     )
 
 
