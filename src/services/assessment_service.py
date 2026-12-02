@@ -96,6 +96,10 @@ def review_recommendation(session, recommendation_id, payload, approve=True):
     recommendation = assessment_repository.get_recommendation(session, recommendation_id)
     if recommendation is None:
         raise RecommendationNotFoundError("Recommendation not found.")
+    if recommendation["source"] == "ADAPTATION":
+        raise RecommendationConflictError(
+            "Adaptive proposals must be reviewed through the adaptive approval endpoint."
+        )
     if recommendation["status"] != "PENDING":
         raise RecommendationConflictError("Only pending recommendations can be reviewed.")
     reviewer = payload.reviewer.strip()
