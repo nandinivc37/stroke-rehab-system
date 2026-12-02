@@ -139,3 +139,40 @@ def test_admin_assignment_to_missing_patient_returns_404(api_client):
             "role": "therapist",
             "is_active": True,
         }
+
+
+def test_therapist_cannot_access_another_therapists_patient(api_client):
+    patient_response = api_client.post(
+        "/api/v1/patients", json={"name": "Assigned To Original Therapist"}
+    )
+    assert patient_response.status_code == 201
+    patient_id = patient_response.json()["patient_id"]
+
+    # A different authenticated therapist has no assignment for this patient.
+    api_client.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": 3,
+        "username": "other-therapist",
+        "role": "therapist",
+        "is_active": True,
+    }
+
+    assert api_client.get("/api/v1/patients").json() == []
+    assert api_client.get(f"/api/v1/patients/{patient_id}").status_code == 404
+    assert (
+        api_client.get(
+            f"/api/v1/patients/{patient_id}/affected-areas"
+        ).status_code
+        == 404
+    )
+
+    # Administrators retain cross-patient access.
+    api_client.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": 2,
+        "username": "test-admin",
+        "role": "admin",
+        "is_active": True,
+    }
+    admin_response = api_client.get(f"/api/v1/patients/{patient_id}")
+    assert admin_response.status_code == 200
+    assert admin_response.json()["patient_id"] == patient_id
+
