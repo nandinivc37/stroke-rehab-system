@@ -279,14 +279,15 @@ class SessionManager:
                 )
 
             if monotonic() - state.last_activity_monotonic >= self.idle_timeout_seconds:
-                with self._lock:
-                    if self._sessions.get(session_id) is state:
-                        del self._sessions[session_id]
+                # Keep the analyzer until the durable interruption commits.
                 if database_session is not None:
                     live_session_repository.finish_live_session(
                         database_session, session_id, "INTERRUPTED",
                         frames_received=state.frame_count,
                     )
+                with self._lock:
+                    if self._sessions.get(session_id) is state:
+                        del self._sessions[session_id]
                 raise SessionNotFoundError("Session expired after inactivity.")
 
             summary = state.analyzer.summary()
