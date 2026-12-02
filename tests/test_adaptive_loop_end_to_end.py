@@ -61,6 +61,11 @@ def test_full_loop_next_session_uses_approved_parameters(
     assert review_proposal(proposal["recommendation_id"], True,
                            "Therapist A") == "APPROVED"
 
+    # The legacy desktop path must retire the exact prescription replaced
+    # by the approved adaptive proposal.
+    assert db.get_recommendation(original_rec)["status"] == "SUPERSEDED"
+    assert db.get_recommendation(proposal["recommendation_id"])["status"] == "APPROVED"
+
     page.refresh()
     assert page.current_prescription_id == proposal["recommendation_id"]
     assert page.current_parameters == {"target_reps": 5, "target_range": 80.0}
