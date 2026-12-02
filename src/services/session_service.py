@@ -76,25 +76,27 @@ class SessionManager:
         with self._lock:
             candidates = list(self._sessions.items())
 
-        expired = []
+        expired_count = 0
         for session_id, state in candidates:
             # Do not hold the manager lock while waiting for an in-flight frame.
+            # Keep the analyzer registered until its durable terminal state commits;
+            # a database failure must not leave an ACTIVE row without live state.
             with state.lock:
                 if now - state.last_activity_monotonic < self.idle_timeout_seconds:
                     continue
                 with self._lock:
                     if self._sessions.get(session_id) is not state:
                         continue
-                    del self._sessions[session_id]
-                expired.append((session_id, state.frame_count))
-
-        if database_session is not None:
-            for session_id, frame_count in expired:
-                live_session_repository.finish_live_session(
-                    database_session, session_id, "INTERRUPTED",
-                    frames_received=frame_count,
-                )
-        return len(expired)
+                if database_session is not None:
+                    live_session_repository.finish_live_session(
+                        database_session, session_id, "INTERRUPTED",
+                        frames_received=state.frame_count,
+                    )
+                with self._lock:
+                    if self._sessions.get(session_id) is state:
+                        del self._sessions[session_id]
+                        expired_count += 1
+        return expired_count
 
     def start(self, patient_id, database_session=None):
         # Expire abandoned sessions before evaluating capacity.
@@ -224,14 +226,16 @@ class SessionManager:
                 if self._sessions.get(session_id) is not state:
                     raise SessionNotFoundError("Active session was not found.")
             if monotonic() - state.last_activity_monotonic >= self.idle_timeout_seconds:
-                with self._lock:
-                    if self._sessions.get(session_id) is state:
-                        del self._sessions[session_id]
+                # Persist the terminal state before discarding the analyzer. If
+                # persistence fails, retain the in-memory state for recovery.
                 if database_session is not None:
                     live_session_repository.finish_live_session(
                         database_session, session_id, "INTERRUPTED",
                         frames_received=state.frame_count,
                     )
+                with self._lock:
+                    if self._sessions.get(session_id) is state:
+                        del self._sessions[session_id]
                 raise SessionNotFoundError("Session expired after inactivity.")
             if (
                 state.last_timestamp is not None
