@@ -184,6 +184,7 @@ def review_proposal(session: Session, proposal_id: int, *, status: str, reviewer
         ).first()
         active_id = active.recommendation_id if active is not None else None
         if active_id != proposal["previous_recommendation_id"]:
+            session.rollback()
             raise RuntimeError(
                 "The prescription this proposal was based on is no longer active."
             )
