@@ -1031,12 +1031,17 @@ as `Authorization: Bearer <access_token>`. Administrators can create
 therapist accounts; therapist accounts cannot create users.
 
 Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes, never as plaintext.
-Access tokens are signed JWTs with a 30-minute lifetime. This initial
-implementation provides role-level authorization only: it does not yet
-enforce patient-to-therapist assignment boundaries, token revocation,
-login rate limiting, password reset, or audit logging. It is not ready for
-exposure to the public internet or real patient records until those controls,
-HTTPS, secrets management, and a security review are completed.
+Access tokens are signed JWTs with a 30-minute lifetime. The API enforces
+role-based permissions and patient-to-therapist assignment boundaries:
+therapists can access only patients explicitly assigned to them, while
+administrators can manage assignments. User activation and role changes are
+checked against the database on each authenticated request.
+
+Token revocation, login rate limiting, password reset and audit logging are
+not yet implemented. This prototype is not ready for exposure to the public
+internet or real patient records until those controls, HTTPS, secrets
+management, backups, monitoring and an independent security review are
+completed.
 
 ## Experimental API backend
 
