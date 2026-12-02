@@ -63,6 +63,11 @@ def test_full_synthetic_sqlite_history_migrates_to_postgres(tmp_path, monkeypatc
             "INSERT INTO api_users (user_id, username, password_hash, role, is_active) "
             "VALUES (7, 'synthetic-therapist', 'test-hash-not-a-real-credential', 'therapist', 1)"
         ))
+        connection.execute(text(
+            "INSERT INTO patient_therapist_assignments "
+            "(assignment_id, patient_id, therapist_user_id, assigned_by_user_id) "
+            "VALUES (701, 101, 7, 7)"
+        ))
         connection.execute(text("PRAGMA user_version = 3"))
     source_engine.dispose()
 
@@ -95,11 +100,16 @@ def test_full_synthetic_sqlite_history_migrates_to_postgres(tmp_path, monkeypatc
             account = connection.execute(text(
                 "SELECT username, role FROM api_users WHERE user_id = 7"
             )).one()
+            assignment = connection.execute(text(
+                "SELECT patient_id, therapist_user_id, assigned_by_user_id "
+                "FROM patient_therapist_assignments WHERE assignment_id = 701"
+            )).one()
             assert patient == ("Synthetic NARS Patient", 62)
             assert session == (5, 58.25, 0.91)
             assert frames == 2
             assert decision == ("maintain", "synthetic rationale")
             assert account == ("synthetic-therapist", "therapist")
+            assert assignment == (101, 7, 7)
             inserted_id = connection.execute(text(
                 "INSERT INTO patients (name) VALUES ('Sequence Check') RETURNING patient_id"
             )).scalar_one()
