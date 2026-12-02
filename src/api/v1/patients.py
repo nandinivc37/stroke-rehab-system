@@ -38,17 +38,25 @@ def create_patient(
     user=Depends(get_current_user),
 ):
     try:
-        patient = patient_service.create_patient(session, payload)
+        # Patient creation and its initial therapist grant form one unit of work.
+        patient = patient_service.create_patient(session, payload, commit=False)
         if user["role"] == "therapist":
             from src.database.repositories import assignment_repository
             assignment_repository.assign_therapist(
                 session, patient_id=patient.patient_id,
                 therapist_user_id=user["user_id"],
                 assigned_by_user_id=user["user_id"],
+                commit=False,
             )
+        session.commit()
+        session.refresh(patient)
         return patient
     except ValueError as exc:
+        session.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        session.rollback()
+        raise
 
 
 @router.get("/{patient_id}", response_model=PatientRead)
@@ -102,7 +110,10 @@ def assign_patient_to_therapist(
     from src.database.models import ApiUser
     from src.database.repositories import assignment_repository
 
-    patient = patient_service.get_patient(patient_id, session=session)
+    try:
+        patient = patient_service.get_patient(patient_id, session=session)
+    except PatientNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Patient was not found.") from exc
     therapist = session.get(ApiUser, therapist_user_id)
     if therapist is None or therapist.role != "therapist" or not therapist.is_active:
         raise HTTPException(status_code=404, detail="Active therapist was not found.")
