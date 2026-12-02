@@ -131,3 +131,53 @@ def test_recommendation_cannot_be_approved_twice(api_client):
     endpoint = f"/api/v1/recommendations/{generated['recommendation_id']}/approve"
     assert api_client.post(endpoint, json=payload).status_code == 200
     assert api_client.post(endpoint, json=payload).status_code == 409
+
+
+
+def test_approving_new_assessment_recommendation_supersedes_previous(api_client):
+    patient_id = create_patient_with_shoulder(api_client)
+    assessment = create_assessment(api_client, patient_id)
+
+    first = api_client.post(
+        f"/api/v1/patients/{patient_id}/recommendations/generate",
+        json={"assessment_id": assessment["assessment_id"]},
+    )
+    second = api_client.post(
+        f"/api/v1/patients/{patient_id}/recommendations/generate",
+        json={"assessment_id": assessment["assessment_id"]},
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+
+    first_id = first.json()["recommendation_id"]
+    second_id = second.json()["recommendation_id"]
+    first_config = get_exercise_config(first.json()["exercise_id"])
+    second_config = get_exercise_config(second.json()["exercise_id"])
+
+    first_approval = api_client.post(
+        f"/api/v1/recommendations/{first_id}/approve",
+        json={
+            "reviewer": "Synthetic Therapist",
+            "exercise_id": first_config.exercise_id,
+            "parameters": first_config.default_parameters(),
+        },
+    )
+    assert first_approval.status_code == 200
+
+    second_approval = api_client.post(
+        f"/api/v1/recommendations/{second_id}/approve",
+        json={
+            "reviewer": "Synthetic Therapist",
+            "exercise_id": second_config.exercise_id,
+            "parameters": second_config.default_parameters(),
+        },
+    )
+    assert second_approval.status_code == 200
+
+    first_record = api_client.get(
+        f"/api/v1/patients/{patient_id}/recommendations"
+    ).json()
+    by_id = {row["recommendation_id"]: row for row in first_record}
+    assert by_id[first_id]["status"] == "SUPERSEDED"
+    assert by_id[second_id]["status"] == "APPROVED"
+    assert sum(row["status"] == "APPROVED" for row in first_record) == 1
