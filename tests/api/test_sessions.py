@@ -423,3 +423,49 @@ def test_expired_frame_retains_analyzer_when_persistence_fails(api_client, monke
     monkeypatch.undo()
     cancelled = api_client.delete(f"/api/v1/sessions/{session_id}")
     assert cancelled.status_code == 200
+
+def test_session_routes_hide_sessions_from_unassigned_therapists(api_client):
+    from src.api.dependencies import get_current_user
+    from src.database.repositories import live_session_repository
+
+    patient_id = create_patient_with_approved_prescription(api_client)
+    started = api_client.post(
+        "/api/v1/sessions", json={"patient_id": patient_id}
+    )
+    assert started.status_code == 201
+    session_id = started.json()["session_id"]
+
+    api_client.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": 3,
+        "username": "unassigned-therapist",
+        "role": "therapist",
+        "is_active": True,
+    }
+
+    assert api_client.post(
+        f"/api/v1/sessions/{session_id}/frames",
+        json={"timestamp_s": 0.0, "pose_landmarks": None},
+    ).status_code == 404
+    assert api_client.post(
+        f"/api/v1/sessions/{session_id}/complete"
+    ).status_code == 404
+    assert api_client.delete(
+        f"/api/v1/sessions/{session_id}"
+    ).status_code == 404
+
+    verification = api_client.app.state.database_session_factory()
+    try:
+        live = live_session_repository.get_live_session(verification, session_id)
+        assert live.status == "ACTIVE"
+    finally:
+        verification.close()
+
+    # Restore the owning therapist so the test can clean up its live analyzer.
+    api_client.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": 1,
+        "username": "test-therapist",
+        "role": "therapist",
+        "is_active": True,
+    }
+    assert api_client.delete(f"/api/v1/sessions/{session_id}").status_code == 200
+
