@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from src.database.models import AdaptationDecision, ExerciseRecommendation
+from src.database.models import AdaptationDecision, ExerciseRecommendation, Patient
 
 
 def record_decision(
@@ -159,8 +159,19 @@ def review_proposal(session: Session, proposal_id: int, *, status: str, reviewer
     if proposal["status"] != "PENDING":
         raise RuntimeError("Adaptation proposal is no longer pending.")
     if status == "APPROVED":
-        # Recheck the active prescription inside the same database transaction.
-        # PostgreSQL locks the current approved row while the transition occurs.
+        # Share the same per-patient serialization lock used by ordinary
+        # recommendation approval. This prevents an API assessment approval
+        # and an adaptive approval from racing each other.
+        patient = session.scalars(
+            select(Patient)
+            .where(Patient.patient_id == proposal["patient_id"])
+            .with_for_update()
+        ).first()
+        if patient is None:
+            session.rollback()
+            raise RuntimeError("Adaptation proposal patient was not found.")
+
+        # Recheck the active prescription inside the serialized transaction.
         active = session.scalars(
             select(ExerciseRecommendation)
             .where(
