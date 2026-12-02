@@ -181,3 +181,45 @@ def test_approving_new_assessment_recommendation_supersedes_previous(api_client)
     assert by_id[first_id]["status"] == "SUPERSEDED"
     assert by_id[second_id]["status"] == "APPROVED"
     assert sum(row["status"] == "APPROVED" for row in first_record) == 1
+
+def test_therapist_cannot_review_another_therapists_recommendation(api_client):
+    from src.api.dependencies import get_current_user
+
+    patient_id = create_patient_with_shoulder(api_client)
+    assessment = create_assessment(api_client, patient_id)
+    generated = api_client.post(
+        f"/api/v1/patients/{patient_id}/recommendations/generate",
+        json={"assessment_id": assessment["assessment_id"]},
+    )
+    assert generated.status_code == 200
+    recommendation_id = generated.json()["recommendation_id"]
+
+    api_client.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": 3,
+        "username": "unassigned-therapist",
+        "role": "therapist",
+        "is_active": True,
+    }
+
+    denied = api_client.post(
+        f"/api/v1/recommendations/{recommendation_id}/reject",
+        json={"reviewer": "Forged Reviewer", "note": "Should not be accepted"},
+    )
+    assert denied.status_code == 404
+
+    # The proposal remains pending after the unauthorized attempt.
+    api_client.app.dependency_overrides[get_current_user] = lambda: {
+        "user_id": 1,
+        "username": "test-therapist",
+        "role": "therapist",
+        "is_active": True,
+    }
+    listed = api_client.get(
+        f"/api/v1/patients/{patient_id}/recommendations"
+    )
+    assert listed.status_code == 200
+    assert any(
+        row["recommendation_id"] == recommendation_id and row["status"] == "PENDING"
+        for row in listed.json()
+    )
+
