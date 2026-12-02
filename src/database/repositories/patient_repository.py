@@ -15,7 +15,11 @@ def get_patient(session: Session, patient_id: int):
     return session.get(Patient, patient_id)
 
 
-def create_patient(session: Session, *, name, age=None, gender=None, therapist=None, notes=None):
+def create_patient(
+    session: Session, *, name, age=None, gender=None, therapist=None, notes=None,
+    commit: bool = True,
+):
+    """Create a patient, optionally leaving transaction ownership to the caller."""
     patient = Patient(
         name=name,
         age=age,
@@ -24,8 +28,11 @@ def create_patient(session: Session, *, name, age=None, gender=None, therapist=N
         notes=notes,
     )
     session.add(patient)
-    session.commit()
-    session.refresh(patient)
+    if commit:
+        session.commit()
+        session.refresh(patient)
+    else:
+        session.flush()
     return patient
 
 
