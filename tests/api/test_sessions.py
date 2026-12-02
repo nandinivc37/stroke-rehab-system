@@ -335,3 +335,91 @@ def test_idle_session_is_interrupted_during_next_start(api_client):
     finally:
         session.close()
         api_client.delete(f"/api/v1/sessions/{second.json()['session_id']}")
+
+
+
+def test_idle_cleanup_retains_analyzer_when_persistence_fails(api_client, monkeypatch):
+    from time import monotonic
+
+    from src.database.repositories import live_session_repository
+    from src.services import session_service
+
+    patient_id = create_patient_with_approved_prescription(api_client)
+    started = api_client.post("/api/v1/sessions", json={"patient_id": patient_id})
+    assert started.status_code == 201
+    session_id = started.json()["session_id"]
+
+    manager = session_service.session_manager
+    manager._sessions[session_id].last_activity_monotonic = (
+        monotonic() - manager.idle_timeout_seconds - 1
+    )
+
+    def fail_finish(*args, **kwargs):
+        raise RuntimeError("simulated interruption persistence failure")
+
+    monkeypatch.setattr(live_session_repository, "finish_live_session", fail_finish)
+    database_session = api_client.app.state.database_session_factory()
+    try:
+        with pytest.raises(RuntimeError, match="simulated interruption persistence failure"):
+            manager.cleanup_idle_sessions(database_session)
+    finally:
+        database_session.close()
+
+    assert session_id in manager._sessions
+
+    verification = api_client.app.state.database_session_factory()
+    try:
+        live = live_session_repository.get_live_session(verification, session_id)
+        assert live.status == "ACTIVE"
+    finally:
+        verification.close()
+
+    monkeypatch.undo()
+    cancelled = api_client.delete(f"/api/v1/sessions/{session_id}")
+    assert cancelled.status_code == 200
+
+
+def test_expired_frame_retains_analyzer_when_persistence_fails(api_client, monkeypatch):
+    from time import monotonic
+
+    from src.database.repositories import live_session_repository
+    from src.schemas.session import PoseFrameCreate
+    from src.services import session_service
+
+    patient_id = create_patient_with_approved_prescription(api_client)
+    started = api_client.post("/api/v1/sessions", json={"patient_id": patient_id})
+    assert started.status_code == 201
+    session_id = started.json()["session_id"]
+
+    manager = session_service.session_manager
+    manager._sessions[session_id].last_activity_monotonic = (
+        monotonic() - manager.idle_timeout_seconds - 1
+    )
+
+    def fail_finish(*args, **kwargs):
+        raise RuntimeError("simulated interruption persistence failure")
+
+    monkeypatch.setattr(live_session_repository, "finish_live_session", fail_finish)
+    database_session = api_client.app.state.database_session_factory()
+    try:
+        with pytest.raises(RuntimeError, match="simulated interruption persistence failure"):
+            manager.add_frame(
+                session_id,
+                PoseFrameCreate(timestamp_s=0.0),
+                database_session=database_session,
+            )
+    finally:
+        database_session.close()
+
+    assert session_id in manager._sessions
+
+    verification = api_client.app.state.database_session_factory()
+    try:
+        live = live_session_repository.get_live_session(verification, session_id)
+        assert live.status == "ACTIVE"
+    finally:
+        verification.close()
+
+    monkeypatch.undo()
+    cancelled = api_client.delete(f"/api/v1/sessions/{session_id}")
+    assert cancelled.status_code == 200
