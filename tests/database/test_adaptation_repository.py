@@ -111,6 +111,8 @@ def test_therapist_review_is_single_transition(database_session):
     assert proposal.status == "APPROVED"
     assert proposal.reviewed_by == "Synthetic Therapist"
     assert proposal.approved_at is not None
+    # The exact prior prescription is retired in the same transaction.
+    assert session.get(ExerciseRecommendation, 11).status == "SUPERSEDED"
 
     with pytest.raises(RuntimeError, match="no longer pending"):
         adaptation_repository.review_proposal(
