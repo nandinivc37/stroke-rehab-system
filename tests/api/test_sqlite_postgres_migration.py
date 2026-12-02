@@ -51,6 +51,7 @@ def test_migration_plan_is_read_only_and_reports_source_counts(tmp_path):
         "session_frames",
         "adaptation_decisions",
         "api_users",
+        "patient_therapist_assignments",
     ]
     with sqlite3.connect(source) as connection:
         assert connection.execute(
