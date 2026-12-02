@@ -7,7 +7,8 @@ from src.database.models import PatientTherapistAssignment
 
 
 def assign_therapist(
-    session: Session, *, patient_id: int, therapist_user_id: int, assigned_by_user_id: int
+    session: Session, *, patient_id: int, therapist_user_id: int, assigned_by_user_id: int,
+    commit: bool = True,
 ):
     existing = session.scalars(
         select(PatientTherapistAssignment).where(
@@ -23,8 +24,11 @@ def assign_therapist(
         assigned_by_user_id=assigned_by_user_id,
     )
     session.add(row)
-    session.commit()
-    session.refresh(row)
+    if commit:
+        session.commit()
+        session.refresh(row)
+    else:
+        session.flush()
     return row
 
 
